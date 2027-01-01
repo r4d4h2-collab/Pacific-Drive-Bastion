@@ -100,8 +100,9 @@ function K.ray(ctx,s,o,dx,dy,dz)
     local hit,depth,mesh=nil,238
     for name,key in pairs(ctx.active) do
         local part=ctx.picking[key]
-        if part and ctx.done[key] and s.gear[part.slot]~="-" then
-            local pos=index[key]
+        -- _Flat has separate deformed triangles but shares the installed wheel pivot.
+        local pos=part and (index[key] or (key==name.."_Flat" and index[name]))
+        if pos and ctx.done[key] and s.gear[part.slot]~="-" then
             local a,b,c,f,g,h=x-pos[3],y-pos[4],z-pos[5],u,v,w
             local pose=ctx.pose[name]
             if pose then a,b,c,f,g,h=transform(a,b,c,f,g,h,pose) end

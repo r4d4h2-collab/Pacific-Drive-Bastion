@@ -61,6 +61,9 @@ local function build(k,p,flags,side,floor,id)
     end
     assert(ok(a),"no local visual root")
     local shell={actor=lease or C.lease(a),rig={},puffs={},x=p.x,y=p.y,z=p.z,yaw=p.yaw}
+    -- Keep rendering during a delayed mount. A fallback camera has no scan
+    -- collision, so retry this encounter only, without replaying its effects.
+    if k~=0 and not lease then shell.retryAt=os.clock()+1 end
     local success,err=pcall(function()
         local root=a:K2_GetRootComponent()
         root:SetMobility(2)
@@ -113,10 +116,19 @@ local function place(name,k,p,e,floor)
     local b=models[name]
     local key=table.concat({e.id,k,k==2 and e.flags&80 or 0,(k==0 or k==6) and e.road or 0},"/")
     if b and (key~=b.key or not C.resolve(b.actor)) then drop(name);b=nil end
-    if not b then
+    local retry=b and b.retryAt and os.clock()>=b.retryAt
+    if not b or retry then
+        local attempts=retry and (b.attempts or 0)+1 or 0
+        if retry then drop(name) end
         b=build(k,p,e.flags,e.road,floor,e.id)
         b.key=key;b.kind=k;models[name]=b
-        if k==8 or k==10 then pcall(sound,p,"sfx_car_antiGravityCore_engage")
+        if retry then
+            b.attempts=attempts
+            if b.retryAt then
+                if attempts>=3 then b.retryAt=nil
+                else b.retryAt=os.clock()+2^attempts end
+            end
+        elseif k==8 or k==10 then pcall(sound,p,"sfx_car_antiGravityCore_engage")
         elseif k==6 or k==0 then pcall(sound,p,"sfx_gobblerScreen_link_gateway_appear") end
     end
     b.goal=p;b.flags=e.flags;b.phase=e.phase

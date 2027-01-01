@@ -60,6 +60,68 @@ local ADOPT = os.getenv("PT_MUTATE") ~= "nodropadopt" -- tests only: the guest's
 local pendingDrops, dropKey = {}, 0 -- guest: key -> its own dropped actor, until the host's "K" makes it an entity
 local claimed = {} -- guest: local actors that are some entity's copy
 local function isClaimed(a) return common.resolve(claimed[a:GetFullName()]) ~= nil end
+-- Scrap belongs to the native pickup system. Never use the material path
+-- for tools, parts, anchors, quest items or the pump nozzle.
+local salvage = { retry = {}, recent = {}, stats = {}, at = 0 }
+local function material(path)
+    return type(path) == "string" and
+        (path:find("/IA_Resource_Raw_",1,true) ~= nil or path:find("/IA_Resource_Refined_",1,true) ~= nil)
+end
+local function tally(key)
+    local s = salvage.stats
+    s[key] = (s[key] or 0) + 1
+end
+function M.noteScrap(id, actor)
+    if id then
+        local e=ents[id]
+        if e and e.kind=="P" then e.scrapUntil=os.clock()+2 end
+    elseif alive(actor) then
+        local now = os.clock()
+        local last = salvage.recent[#salvage.recent]
+        if last and now-last.at<0.08 then return end
+        local p=actor:K2_GetActorLocation()
+        local list=salvage.recent
+        list[#list+1]={at=now,x=p.X,y=p.Y,z=p.Z}
+        if #list>12 then table.remove(list,1) end
+    end
+end
+local function nearbyScrap(p,l,a)
+    if not p or (l.X-p.X)^2+(l.Y-p.Y)^2+(l.Z-p.Z)^2>1050^2 then return false end
+    local now=os.clock()
+    for _,q in ipairs(salvage.recent) do
+        if now-q.at<=2.5 and (p.X-q.x)^2+(p.Y-q.y)^2+(p.Z-q.z)^2<650^2
+            and (l.X-q.x)^2+(l.Y-q.y)^2+(l.Z-q.z)^2<720^2 then
+            return material(ids.path(a.Instance.Archetype))
+        end
+    end
+    return false
+end
+
+-- Leave native consumption, stacking, backpack capacity and pickup sounds to
+-- BP_WorldItem. A delayed mesh load can leave the replicated highlight off.
+local function prepareMaterial(e, localDrop)
+    e.material, e.localDrop = true, localDrop
+    tally(localDrop and "adopted" or "received")
+    common.defer(450,function()
+        if ents[e.id]~=e or not entityAlive(e) or common.netMode()~="client" then return end
+        local ok, err=pcall(function()
+            local a=e.actor
+            if not alive(a.Instance) or a.GettingConsumed or alive(a:GetAttachParentActor())
+                or alive(a.Instance:GetOuterSlot()) then return end
+            if alive(a.Highlight) and not a.Highlight:IsActive() then
+                a["Set World Item Interactable"](a,true)
+                tally("enabled")
+            end
+        end)
+        if not ok and not salvage.warned then
+            salvage.warned=true
+            log("PT|salvage interaction: %s",tostring(err))
+        end
+    end)
+end
+local function localControl(e)
+    return e.material and (e.localDrop or e.actor.GettingConsumed or alive(e.actor:GetAttachParentActor()))
+end
 local out = {} -- lines for the other side, sent at the end of the tick
 local validItemSpec
 local tickN, hostScanned, fullAt = 0, false, nil
@@ -252,6 +314,11 @@ local function applyState(e, s)
     if e.kind == "P" then
         local spec = s:match("^[^,]*,[^,]*,([^,]*),")
         if entityAlive(e) and alive(e.actor.ItemInstance) and spec then
+            -- Damage and repairs already have dedicated host-side messages. Never
+            -- apply a predicted scrap HP sample on top of that same tool hit.
+            if common.netMode()=="listen" and (e.scrapUntil or 0)>os.clock() then
+                spec=spec:gsub(":h[-+%d.eE]+","")
+            end
             ids.setProps(e.actor.ItemInstance, spec)
             local body, box = s:match(";(.*)$"), partBox(e.actor)
             if box and body and body ~= "-" and not (common.netMode()=="client" and net.hostSupports("wreck-state") and body:sub(1,1)~="@") then
@@ -391,6 +458,7 @@ local function checkPickup(e, guest, now)
         local inst=common.resolve(e.instLease)
         local ok,taken=pcall(function() return inst and alive(inst:GetOuterSlot()) end)
         if (ok and taken) or e.redropped then
+            if e.material then tally("taken") end
             say("T|"..id)
             replica.remove(replicas,id)
         else
@@ -535,6 +603,7 @@ local function scanWorldItems(deadline)
             nextId, byName[a:GetAddress()] = nextId + 1, e.id
             e.hotUntil = os.clock() + 5
             v3.hot[e.id] = e.hotUntil
+            if material(ids.path(a.Instance.Archetype)) then tally("found") end
             say(line(e))
         end
     end
@@ -868,8 +937,9 @@ local function attachToBody(e, bodies)
     e.attached = pcall(function() e.actor:K2_AttachToActor(best, FName("None"), 1, 1, 1, false) end)
 end
 
-local function freezeItem(a)
-    if NOROTATE or not alive(a) then return end
+-- Materials must retain their native physics for loose pickup and vacuum.
+local function freezeItem(a, e)
+    if (e and e.material) or NOROTATE or not alive(a) then return end
     local primCls = StaticFindObject("/Script/Engine.PrimitiveComponent")
     if not alive(primCls) then return end
     local NONE = FName("None")
@@ -916,6 +986,7 @@ onAdd = function(id, what, x, y, z, yaw, state)
     else
         local wantNode = state and (state:match(":u[^:]+") or state:match(":r[^:]+"))
         a = claim("BP_WorldItem_C", x, y, z, function(o)
+                if reported[common.identity(o)] or alive(o:GetAttachParentActor()) then return false end
                 if not (alive(o.Instance) and ids.path(o.Instance.Archetype) == what) then return false end
                 if wantNode then
                     local okS, curS = pcall(ids.spec, o.Instance)
@@ -925,16 +996,31 @@ onAdd = function(id, what, x, y, z, yaw, state)
             end)
             or spawnItem(what, x, y, z, yaw, state)
     end
-    if not a then log("PT|loot could not make %s %s", id, what); return end
+    if not a then
+        if kind=="W" and material(what) then
+            local prev=salvage.retry[id]
+            local n=(prev and prev.n or 0)+1
+            if n<=3 then
+                salvage.retry[id]={n=n,at=os.clock()+0.2*n,args={what,x,y,z,yaw,state}}
+                return
+            end
+            salvage.retry[id]=nil
+            tally("missed")
+        end
+        log("PT|loot could not make %s %s",id,what)
+        return
+    end
+    salvage.retry[id]=nil
     e = register(id, kind, a)
     if kind == "R" then e.br = (state == "br") or brokenOf(a) end
     if kind == "W" then
+        if material(what) then prepareMaterial(e,false) end
         if not NOITEMSTATE and alive(a.Instance) and validItemSpec(state, what) then
             ids.setProps(a.Instance, state)
             require("itemmesh").applyActor(a, state, a.Instance)
         end
-        freezeItem(a)
-        e.frozen = true
+        freezeItem(a,e)
+        e.frozen = not e.material
         v3.remote[id] = os.clock() + 2.0
         M.motionBusy = true
     end
@@ -1011,7 +1097,10 @@ local function scanDrops()
             local v = adopt and not net.hostSupports("drop-velocity") and a:GetVelocity()
             if v and v.X ^ 2 + v.Y ^ 2 + v.Z ^ 2 > 100 then
                 -- still falling: kept, the host's copy is spawned where it comes to rest (a mid-air report hung both copies in the air)
-            elseif p and (l.X - p.X) ^ 2 + (l.Y - p.Y) ^ 2 + (l.Z - p.Z) ^ 2 < DROP ^ 2 then
+            elseif not p then
+                -- There is no distance check until the local pawn has spawned.
+                return
+            elseif (l.X-p.X)^2+(l.Y-p.Y)^2+(l.Z-p.Z)^2 < DROP^2 or nearbyScrap(p,l,a) then
                 reported[n] = true
                 local previous=picks.instances[common.identity(a.Instance)]
                 if previous and not entityAlive(previous) then
@@ -1032,7 +1121,9 @@ local function scanDrops()
                 end
                 if adopt then
                     dropKey = dropKey + 1
-                    pendingDrops[tostring(dropKey)] = {lease=common.lease(a),instLease=common.lease(a.Instance)}
+                    local raw=material(ids.path(a.Instance.Archetype))
+                    pendingDrops[tostring(dropKey)] = {lease=common.lease(a),instLease=common.lease(a.Instance),material=raw}
+                    if raw then tally("reported") end
                     drop = drop .. "|" .. dropKey
                     if not NOITEMSTATE and DROPVEL and net.hostSupports("drop-velocity") and net.hostSupports("item-state") then
                         local imesh = require("itemmesh")
@@ -1309,8 +1400,15 @@ local function scanChanges()
                 -- siphoned fuel, worn durability: the part's item state
                 local s = partKey(e.actor)
                 if s ~= e.last then
+                    local prior=e.last
                     e.last = s
-                    say("S|" .. id .. "|" .. partState(e.actor))
+                    if listening or (e.scrapUntil or 0)<=now then
+                        say("S|" .. id .. "|" .. partState(e.actor))
+                    else
+                        -- Forward container changes on a wreck even during grinding.
+                        local cargo=s:match(";(.*)$")
+                        if cargo and cargo~=(prior or ""):match(";(.*)$") then say("S|"..id.."|"..partState(e.actor)) end
+                    end
                 end
             end
         elseif not e.busy and not e.pending and (listening or e.last ~= nil) and ((e.box and dirty[e.box]) or now >= (e.nextAt or 0)) then
@@ -1440,6 +1538,10 @@ local function handle(l, guest, pc)
         applyState(ents[id], f[3])
         announce(ents[id], before)
         -- the guest's change: the host applies it and the other players see it
+        if not guest and e0.kind=="P" and (e0.scrapUntil or 0)>os.clock() and entityAlive(e0) then
+            say("S|"..id.."|"..partState(e0.actor,layoutIntent))
+            return
+        end
         if not guest then say(layoutIntent and ('S|'..id..'|'..partState(ents[id].actor)) or l) end
     elseif op == "S" and guest then
         -- a container of the game's that the guest has not registered yet
@@ -1447,6 +1549,7 @@ local function handle(l, guest, pc)
         log("PT|loot got new container %s (%d bytes)", id, #f[3])
         if name then local e = register(id, "I", nil, name); e.rx = f[3]; applyState(e, f[3]) end
     elseif op == "D" and guest then
+        salvage.retry[id]=nil
         replica.remove(replicas, id)
         v3.remote[id] = nil
         if not ents[id] then return end
@@ -1460,7 +1563,10 @@ local function handle(l, guest, pc)
             local v = tonumber(f[i]); if not v or v ~= v or math.abs(v) > 1e8 then return end
         end
         pcall(function()
-            if ents[id].kind == "W" then freezeItem(ents[id].actor) end
+            if ents[id].kind == "W" then
+                if localControl(ents[id]) then return end
+                freezeItem(ents[id].actor,ents[id])
+            end
             local e = ents[id]
             local p, r = { X = tonumber(f[3]), Y = tonumber(f[4]), Z = tonumber(f[5]) }, { Pitch = tonumber(f[7]) or 0, Yaw = tonumber(f[6]), Roll = tonumber(f[8]) or 0 }
             e.motion = e.motion or {}
@@ -1522,7 +1628,12 @@ local function handle(l, guest, pc)
             local curLoc, curRot = a:K2_GetActorLocation(), a:K2_GetActorRotation()
             claimed[a:GetFullName()] = common.lease(a)
             local e = register(id, "W", a)
-            freezeItem(a)
+            if pending.material then
+                prepareMaterial(e,true)
+                v3.remote[id]=nil
+                return
+            end
+            freezeItem(a,e)
             e.frozen = true
             -- Smooth 140 ms blend from Guest's local throw arc into Host's authoritative trajectory (zero backward RTT snap!)
             e.adoptBlend = { t0 = os.clock(), dur = 0.14, p = curLoc, r = curRot }
@@ -1530,7 +1641,7 @@ local function handle(l, guest, pc)
             M.motionBusy = true
         elseif not alive(a) and not ents[id] and replica.adopt(replicas,id) then
             -- Picked back up before K. Hold the following A until the slot check completes.
-            local e={id=id,kind="W",instLease=pending.instLease}
+            local e={id=id,kind="W",instLease=pending.instLease,material=pending.material}
             ents[id]=e
             watchItem(e,nil)
             checkPickup(e,true,os.clock())
@@ -1640,6 +1751,29 @@ local function tick()
     if not DEAF then timed("flush", flush) else out = {} end
 end
 
+-- Retry only failed host creations, never a picked-up or deleted entity.
+LoopInGameThreadWithDelay(250,function()
+    local now=os.clock()
+    if next(salvage.retry) and common.netMode()=="client" then
+        local count=0
+        for id,job in pairs(salvage.retry) do
+            local r=replicas.entries[id]
+            if ents[id] or not r or r.dead then salvage.retry[id]=nil
+            elseif now>=job.at then
+                count=count+1
+                local ok=pcall(onAdd,id,table.unpack(job.args))
+                if not ok then salvage.retry[id]=nil;tally("missed") end
+                if count>=6 then break end
+            end
+        end
+    end
+    if next(salvage.stats) and now>=salvage.at then
+        local s=salvage.stats
+        log("PT|salvage %s found=%d sent=%d adopted=%d received=%d pickup=%d enabled=%d missed=%d",
+            common.netMode(),s.found or 0,s.reported or 0,s.adopted or 0,s.received or 0,s.taken or 0,s.enabled or 0,s.missed or 0)
+        salvage.at=now+12;salvage.stats={}
+    end
+end)
 local discoverAt, dropsDirty = 0, true
 -- Native spawn entry points run on the game thread; ignore our own copy spawns to avoid client feedback loops.
 for _, name in ipairs({ "SpawnItemActor", "SpawnItemInstanceActor" }) do
@@ -1690,8 +1824,13 @@ LoopInGameThreadWithDelay(16, function()
         if not exp then
         elseif not (e and e.kind == "W" and entityAlive(e)) then
             v3.remote[id] = nil
+        elseif localControl(e) then
+            -- The guest's own native drops must not be dragged out of the pickup
+            -- animation by late host poses, including the binary motion channel.
+            replica.take(replicas,id)
+            e.motion,e.settleTarget,e.adoptBlend,v3.remote[id]=nil,nil,nil,nil
         else
-            if not e.frozen then freezeItem(e.actor); e.frozen = true end
+            if not e.frozen and not e.material then freezeItem(e.actor,e);e.frozen=true end
             local pose = replica.take(replicas, id)
             if pose then
                 e.motion = e.motion or {}
@@ -1801,6 +1940,7 @@ LoopInGameThreadWithDelay(16, function()
 end)
 
 RegisterLoadMapPreHook(function()
+    salvage={retry={},recent={},stats={},at=0}
     replicas = replica.new(nil)
     picks={queue={},cursor=1,instances={}}
     listening,fullAt=false,nil

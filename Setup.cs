@@ -10,7 +10,7 @@ using System.Text;
 using System.Linq;
 
 public static class BastionSetup {
-    const string Manifest = "2fddec02b21d182012bc283548b8a177745b0ea98ed79a46a86f375ef4255e47";
+    const string Manifest = "1f8afacd20f5ccd1d1535d4c6cb767c9d9a43d71102d68e4f856ee738879fed0";
     const string Base = "PacificTogether-0.9.8.5-dev-f34e4f1";
     const string Mods = @"Binaries\Win64\ue4ss\Mods\";
     const string StockPak = @"Content\Paks\pakchunk0-WindowsNoEditor.pak";
@@ -135,7 +135,7 @@ public static class BastionSetup {
         package=Path.GetFullPath(package);
         if(Directory.Exists(Path.Combine(root,"PenDriverPro"))) root=Path.Combine(root,"PenDriverPro");
         string source = Path.Combine(root,StockPak);
-        string backup = Path.Combine(Path.GetDirectoryName(root),"Bastion-Backup-0.2.0");
+        string backup = Path.Combine(Path.GetDirectoryName(root),"Bastion-Backup-0.2.1");
         bool undo=operation=="undo";
         Check(operation=="install" || undo || operation=="check","Bad operation");
         Plain(root);
@@ -156,6 +156,8 @@ public static class BastionSetup {
         if (undo) Check(File.Exists(marker) && File.ReadAllText(marker)==Manifest,
                        "Backup not found or wrong version.");
         else Check(!Directory.Exists(backup),"Backup already exists. Keep it and use Undo.cmd first.");
+        if (!undo) Check(!File.Exists(Path.Combine(Path.GetDirectoryName(root),"Bastion-Backup-0.2.0","installed.txt")),
+                         "Bastion 0.2.0 already installed. Use the co-op update or undo 0.2.0 first.");
         if(undo) Check(File.Exists(keptPath),"Missing list of pre-existing files.");
         var kept = undo ? new HashSet<string>(File.ReadAllLines(keptPath)) : new HashSet<string>();
         byte[] manifest=File.ReadAllBytes(Path.Combine(package,"manifest.tsv"));

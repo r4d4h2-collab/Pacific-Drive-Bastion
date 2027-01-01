@@ -36,6 +36,10 @@ local function note(arg,kind)
         pending={k=target.k,id=target.id,at=os.clock()}
         Book.changed()
     end
+    if kind=="success" and not pending.success then
+        pending.success=true
+        C.log("PT|scanner completed kind="..target.k.." id="..tostring(target.id))
+    end
     if kind=="photo" then pending.photo=true end
     if kind=="review" then pending.review=true end
 end
@@ -120,11 +124,7 @@ local function attach(actor,d)
 end
 local function class()
     local name=path.."_C"
-    local cls=StaticFindObject(name)
-    if not live(cls) then
-        pcall(LoadAsset,name)
-        cls=StaticFindObject(name)
-    end
+    local cls=Book.loadObject(name)
     if not live(cls) then
         pcall(LoadAsset,path)
         cls=StaticFindObject(name)
@@ -133,7 +133,7 @@ local function class()
 end
 local function create(k,id,p,flags,side,h)
     ensureHooks(os.clock())
-    local data=assert(Book.data(k),"logbook asset not mounted")
+    local data=assert(Book.data(k),"logbook asset unavailable, anomaly "..tostring(k))
     local cls=class()
     assert(live(cls),"BP_Scannable_Base_C unavailable")
     local a=U.GetWorld():SpawnActor(cls,vec(p.x,p.y,p.z),rot(p.yaw))
@@ -157,6 +157,7 @@ local function create(k,id,p,flags,side,h)
     end)
     if not ok then pcall(function()a:K2_DestroyActor()end);error(lease) end
     active={actor=lease,k=k,id=id}
+    C.log("PT|scanner target ready kind="..k.." id="..tostring(id))
     return a,lease
 end
 function M.spawn(k,id,p,flags,side,h)

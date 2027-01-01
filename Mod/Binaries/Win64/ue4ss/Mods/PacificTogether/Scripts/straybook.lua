@@ -55,12 +55,29 @@ local function inventory(b)
     end
     return mask
 end
-local function asset(path,bit)
+-- Custom logbook packages have no entries in the vanilla AssetRegistry.
+-- Same direct soft-path loader used for the co-op player assets in PT 0.9.8.5.
+-- Called from the game thread only. No UObject survives in a Lua cache.
+function M.loadObject(path)
     local item=StaticFindObject(path)
-    if not live(item) then
-        item=LoadAsset(path)
-        if not live(item) then item=StaticFindObject(path) end
-    end
+    if live(item) then return item end
+    local ok,obj=pcall(function()
+        local sys=StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+        if not live(sys) then return end
+        local ref=sys:Conv_SoftObjPathToSoftObjRef(sys:MakeSoftObjectPath(path))
+        return sys:LoadAsset_Blocking(ref)
+    end)
+    if ok and live(obj) then return obj end
+    item=StaticFindObject(path)
+    if live(item) then return item end
+    -- Compatibility with builds where only the registered loader is available.
+    local loaded,value=pcall(LoadAsset,path)
+    if loaded and live(value) then return value end
+    item=StaticFindObject(path)
+    if live(item) then return item end
+end
+local function asset(path,bit)
+    local item=M.loadObject(path)
     if not live(item) or flag(item)~=bit or not item:GetFullName():match("^LogBookDataGeneric ") then
         return nil
     end
