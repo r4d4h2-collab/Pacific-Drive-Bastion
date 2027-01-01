@@ -10,8 +10,8 @@ using System.Text;
 using System.Linq;
 
 public static class BastionSetup {
-    const string Manifest = "0b267399a579be8420bd07301ca76df7b8e394743f55350137eef2bdcbe9d9be";
-    const string Base = "PacificTogether-0.9.7-dev-2cef57d";
+    const string Manifest = "2fddec02b21d182012bc283548b8a177745b0ea98ed79a46a86f375ef4255e47";
+    const string Base = "PacificTogether-0.9.8.5-dev-f34e4f1";
     const string Mods = @"Binaries\Win64\ue4ss\Mods\";
     const string StockPak = @"Content\Paks\pakchunk0-WindowsNoEditor.pak";
 
@@ -123,13 +123,19 @@ public static class BastionSetup {
         Check(Process.GetProcessesByName("PenDriverPro-Win64-Shipping").Length==0,
               "Close Pacific Drive before starting setup.");
     }
+    static void CheckBaseFile(string root,string relative,string expected) {
+        string p=Path.Combine(root,relative);
+        Plain(p);
+        Check(File.Exists(p) && Hash(File.ReadAllBytes(p))==expected,"Wrong Pacific Together 0.9.8.5 f34e4f1 file: "+relative);
+    }
+
     public static void Run(string package, string root, string operation) {
         Closed();
         root=Path.GetFullPath(root);
         package=Path.GetFullPath(package);
         if(Directory.Exists(Path.Combine(root,"PenDriverPro"))) root=Path.Combine(root,"PenDriverPro");
         string source = Path.Combine(root,StockPak);
-        string backup = Path.Combine(Path.GetDirectoryName(root),"Bastion-Backup-0.1.0");
+        string backup = Path.Combine(Path.GetDirectoryName(root),"Bastion-Backup-0.2.0");
         bool undo=operation=="undo";
         Check(operation=="install" || undo || operation=="check","Bad operation");
         Plain(root);
@@ -141,11 +147,17 @@ public static class BastionSetup {
               File.Exists(Path.Combine(root,Mods+@"PacificTogetherNative\enabled.txt")) &&
               File.Exists(Path.Combine(root,Mods+@"PacificTogether\version.txt")) &&
               File.ReadAllText(Path.Combine(root,Mods+@"PacificTogether\version.txt")).Trim()==Base,
-              "Install the Pacific Together 0.9.7 nexus build first. See README.md.");
+              "Install the Pacific Together 0.9.8.5 f34e4f1 Nexus build first. See README.md.");
+        CheckBaseFile(root,@"Binaries\Win64\ue4ss\Mods\PacificTogetherNative\dlls\main.dll","94df52f062a5a2458b91fa28199bebfcc2a974d40d4bb0a5b52ff2372a601ebf");
+        CheckBaseFile(root,@"Content\Paks\~mods\PacificTogether.pak","4aea3370b6ce5f9b71f6351a8de775842dd67010e60384a962cb0061de31d934");
+        string keptPath=Path.Combine(backup,"unchanged.txt");
+        Plain(keptPath);
         string marker=Path.Combine(backup,"installed.txt");
         if (undo) Check(File.Exists(marker) && File.ReadAllText(marker)==Manifest,
                        "Backup not found or wrong version.");
         else Check(!Directory.Exists(backup),"Backup already exists. Keep it and use Undo.cmd first.");
+        if(undo) Check(File.Exists(keptPath),"Missing list of pre-existing files.");
+        var kept = undo ? new HashSet<string>(File.ReadAllLines(keptPath)) : new HashSet<string>();
         byte[] manifest=File.ReadAllBytes(Path.Combine(package,"manifest.tsv"));
         Check(Hash(manifest)==Manifest,"Manifest mismatch");
         var items=new List<Entry>();
@@ -170,9 +182,11 @@ public static class BastionSetup {
             } else {
                 if(e.Originals.Length>0) Check(exists && e.Originals.Contains(Hash(File.ReadAllBytes(e.Dest))),
                     "Expected the original Pacific Together file: "+e.Name);
+                else if(exists && Hash(File.ReadAllBytes(e.Dest))==e.Digest) kept.Add(e.Name);
                 else Check(!exists && !Directory.Exists(e.Dest),"Existing mod file: "+e.Name);
                 Check(File.Exists(e.Input) && Hash(File.ReadAllBytes(e.Input))==e.Source,"Damaged download: "+e.Name);
             }
+            Check(e.Originals.Length==0 || !kept.Contains(e.Name),"Invalid backup list.");
             items.Add(e);
         }
         if(!undo) {
@@ -191,7 +205,9 @@ public static class BastionSetup {
             if(operation=="check") { Console.WriteLine("Checks passed: "+items.Count+" files."); return; }
             Closed();
             Directory.CreateDirectory(backup);
+            File.WriteAllLines(keptPath,kept);
             foreach(var e in items) {
+                if(kept.Contains(e.Name)) continue;
                 MakeParent(e.Stage);
                 File.WriteAllBytes(e.Stage,generated[e]);
                 if(e.Originals.Length>0) {
@@ -204,6 +220,10 @@ public static class BastionSetup {
         var changed=new Stack<Entry>();
         try {
             foreach(var e in items) {
+                if(kept.Contains(e.Name)) {
+                    Check(Hash(File.ReadAllBytes(e.Dest))==e.Digest,"Pre-existing file changed: "+e.Name);
+                    continue;
+                }
                 if(undo) {
                     Check(Hash(File.ReadAllBytes(e.Dest))==e.Digest,"Target changed: "+e.Name);
                     MakeParent(e.Stage);

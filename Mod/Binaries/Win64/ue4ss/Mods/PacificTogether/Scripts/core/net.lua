@@ -12,7 +12,9 @@ assert(type(PTNative_MsgReset) == "function", "PacificTogetherNative is outdated
 local M = {}
 local handlers = {}
 -- Extensions ride the author's PT1/PT1A contract, only after both peers opt in.
-local offered = "motion,bay4,veil1,veil-photo1,veil-scan1,veil-route1,gauges1,gauges2,b01-v1,b01-keys,b01-lids,b01-start,b01-parts,b01-fuel,b01-bank,b01-cargo,b01-swing,env-v1,take-v1,item-tint,world-clock,item-clock,cosmetic-motion,car-motion,door-motion,named-storage,foliage,foliage-state,foliage-impulse,wreck-state,drop-velocity,item-state,intents,heap,heap-lid" .. (PTNative_TunnelMotionSend and ",datagrams" or "")
+local offered = "motion,bay4,veil1,veil-photo1,veil-scan1,veil-route1,gauges1,gauges2,b01-v1,b01-keys,b01-lids,b01-start,b01-parts,b01-fuel,b01-bank,b01-cargo,b01-swing,env-v1,item-tint,item-light,world-clock,item-clock,cosmetic-motion,antenna-motion,car-motion,door-motion,named-storage,foliage,foliage-state,foliage-impulse,wreck-state,drop-velocity,item-state,intents,heap,heap-lid" .. (PTNative_TunnelMotionSend and ",datagrams" or "")
+if os.getenv("PT_MUTATE")=="noitemlight" then offered=offered:gsub(",item%-light","") end
+if os.getenv("PT_MUTATE")=="noantennamotion" then offered=offered:gsub(",antenna%-motion","") end
 if os.getenv("PT_MUTATE")=="noworldclock" then offered=offered:gsub(",world%-clock","") end
 if os.getenv("PT_MUTATE")=="noheaplid" then offered=offered:gsub(",heap%-lid","") end
 if os.getenv("PT_MUTATE")=="nowreckstate" then offered=offered:gsub(",wreck%-state","") end
@@ -22,6 +24,12 @@ if os.getenv("PT_MUTATE")=="nodoormotion" then offered=offered:gsub(",door%-moti
 if os.getenv("PT_MUTATE") == "physicalcar" then offered = offered .. ",physical-car" end
 if os.getenv("PT_MUTATE") ~= "noguestauth" then offered = offered .. ",guest-auth" end -- guestauth.lua: the guest at the wheel simulates the car
 if PTNative_MusicFinish then offered = offered .. ",music-files" end
+if os.getenv("PT_MUTATE") ~= "nocarteleport" then offered = offered .. ",car-teleport-fx" end
+if os.getenv("PT_MUTATE") ~= "noprog" and os.getenv("PT_MUTATE") ~= "noroutestate" then offered = offered .. ",route-map-state" end
+if PTNative_CarSyncBind then offered = offered .. ",car-sync-v3" end
+if PTNative_WheelMotionSend and os.getenv("PT_MUTATE") ~= "nobinmotion" then offered = offered .. ",entity-motion-bin" end
+if PTNative_TunnelDirect and os.getenv("PT_MUTATE") ~= "nodirectudp" and os.getenv("PT_MUTATE") ~= "nodgramlane" then offered = offered .. ",direct-udp" end
+if os.getenv("PT_MUTATE") ~= "noquirks" then offered = offered .. ",quirks" end
 local hostFeatures, hostEpoch, hostTicket, serial, baselineComplete = {}, nil, nil, 0, false
 local held = {} -- guest intents waiting for the baseline (M.toHost)
 local peers = {}
@@ -39,15 +47,22 @@ function M.peerSupports(pc, feature)
     local p = peers[pc:GetAddress()]
     return p and common.resolve(p.lease) and p.name == pc:GetFullName() and p.features[feature] == true or false
 end
+function M.peerHasBinMotion(pc, feature)
+    if not M.peerSupports(pc, feature) then return false end
+    if PTNative_TunnelLink and PTNative_TunnelLink() == "direct" then return M.peerSupports(pc, "direct-udp") end
+    return true
+end
 local function protected(kind)
-    return kind == "g.bay.work" or kind == "g.bay.cmd" or kind == "g.heap.intent" or kind:find("^g%.parts%.") or kind == "g.rescue.do" or kind == "g.story.task"
-        or kind:find("^g%.act%.") or kind:find("^g%.st%.") or kind == "g.loot.b" or kind == "g.swap.set"
-        or kind == "g.garage.btn" or kind == "g.garage.charge" or kind == "g.car.ctl" or kind == "g.car.drive"
-        or kind == "g.vis.keypad" or kind == "g.anomhit" or kind == "g.car.enter" or kind == "g.car.exit" or kind == "g.car.door" or kind == "g.doc.hp"
+    return kind == "g.bay.work" or kind == "g.bay.cmd" or kind == "g.heap.intent" or kind:find("^g%.parts%.") or kind == "g.rescue.do" or kind == "g.story.task" or kind == "g.story.skip"
+        or kind:find("^g%.act%.") or kind:find("^g%.st%.") or kind:find("^g%.sprop%.") or kind == "g.loot.b" or kind == "g.swap.set"
+        or kind == "g.garage.btn" or kind == "g.garage.charge" or kind == "g.garage.map" or kind == "g.garage.zeti" or kind == "g.car.ctl" or kind == "g.car.drive"
+        or kind == "g.vis.keypad" or kind == "g.anomhit" or kind == "g.car.nativeSeat" or kind == "g.car.door" or kind == "g.doc.hp"
+        or kind == "g.quirks.cure" or kind == "g.quirks.know" or kind == "g.rad.held" or kind == "g.rmap.act" or kind == "g.rmap.hover" or kind == "g.rmap.tbl"
+        or kind == "g.prog.lbadd"
 end
 -- seat intents only need the car itself: they do not wait for the loot/world baseline (a guest leaving the car after a junction waited ~10-40 s)
 local function carSeat(kind)
-    return (kind == "g.car.enter" or kind == "g.car.exit" or kind == "g.car.door") and os.getenv("PT_MUTATE") ~= "carintentwait"
+    return (kind == "g.car.nativeSeat" or kind == "g.car.door") and os.getenv("PT_MUTATE") ~= "carintentwait"
 end
 local function permitted(pc, kind, data)
     if common.netMode() ~= "listen" or not protected(kind) then return true end
@@ -59,6 +74,9 @@ RegisterLoadMapPreHook(function()
     worldEpoch = string.format("%x-%x", os.time(), math.random(1, 0x7fffffff))
     motionSeen = {}
     if PTNative_TunnelMotionReset then PTNative_TunnelMotionReset() end
+    if PTNative_EntityMotionReset then PTNative_EntityMotionReset(worldEpoch) end
+    -- Client always turns off direct-udp across map transitions/rejoins so no sideband probes fire before the new handshake.
+    if PTNative_TunnelDirect and common.netMode() ~= "listen" then PTNative_TunnelDirect(false) end
 end)
 
 function M.on(kind, fn) handlers[kind] = fn end
@@ -141,7 +159,9 @@ local function legacyItems(data)
     return data:gsub(":p/Game/BaseArt/Palettes/Paints/[%w_/%.-]+", ""):gsub(":p%-", ""):gsub(":c/Game/BaseArt/Palettes/Decals/[%w_/%.-]+", ""):gsub(":c%-", ""):gsub(":t[01]", "")
 end
 function M.toHost(kind, data)
+    if kind == "g.car.tpfx" and not M.hostSupports("car-teleport-fx") then return false end
     local pc = localPC()
+    if (kind:find("^g%.loot%.") or kind == "g.swap.set" or kind == "g.st.shred") and not M.hostSupports("item-light") then data=(data or ""):gsub(":l[01]", "") end
     if (kind=="g.loot.b" or kind=="g.swap.set" or kind=="g.st.shred") and not M.hostSupports("item-tint") then data=legacyItems(data or "") end
     if kind:sub(1, 13) == "g.radio.file." and not M.hostSupports("music-files") then return false end
     if kind == "g.heap.intent" and not M.hostSupports("heap") then return false end
@@ -216,6 +236,9 @@ end
 -- bytes sent per kind, logged every 30 s (the guest's pawn waited minutes behind our traffic, hand play 2026-10-24)
 local byKind, byAt = {}, os.clock()
 function M.toGuest(pc, kind, data)
+    if kind == "g.car.tpfx" and not M.peerSupports(pc, "car-teleport-fx") then return false end
+    if (kind == "g.prog.rtm" or kind == "g.prog.route") and not M.peerSupports(pc, "route-map-state") then return false end
+    if (kind:find("^g%.loot%.") or kind == "g.st.shredback") and not M.peerSupports(pc,"item-light") then data=(data or ""):gsub(":l[01]", "") end
     if (kind=="g.loot.b" or kind=="g.loot.wreck" or kind=="g.st.shredback") and not M.peerSupports(pc,"item-tint") then data=legacyItems(data or "") end
     if not (pc:IsValid() and PTNative_MsgToGuest ~= nil) then return false end
     if kind:sub(1, 13) == "g.radio.file." and not M.peerSupports(pc, "music-files") then return false end
@@ -276,16 +299,26 @@ M.on("g.net.cap", function(pc, data)
     local epoch, list, ticket = data:match("^([^|]+)|([^|]+)|([^|]+)$")
     if not epoch or #epoch > 64 or #ticket > 128 then return end
     if common.netMode() == "client" then
-        if hostEpoch ~= epoch then motionSeen = {} end
+        if hostEpoch ~= epoch then
+            motionSeen = {}
+            if PTNative_EntityMotionReset then PTNative_EntityMotionReset(epoch) end
+        end
         if hostEpoch ~= epoch or hostTicket ~= ticket then serial, baselineComplete, held = 0, false, {} end
         hostEpoch, hostTicket, hostFeatures = epoch, ticket, features(list)
+        if hostFeatures["direct-udp"] and PTNative_TunnelDirect and os.getenv("PT_MUTATE") ~= "nodirectudp" and os.getenv("PT_MUTATE") ~= "nodgramlane" then
+            local curLink = PTNative_TunnelLink and PTNative_TunnelLink() or "none"
+            if curLink ~= "steam" and curLink ~= "udp" then
+                PTNative_TunnelDirect(true, true) -- host already enabled passive receive before sending g.net.cap
+            end
+        end
         M.toHost("g.net.cap", epoch .. "|" .. offered .. "|" .. ticket)
         M.baselineComplete()
     elseif common.netMode() == "listen" and epoch == worldEpoch then
         local info = require("session").guestInfo(pc)
         if info and info.caps == "mv" and flowFor(pc).ticket == ticket then
             local previous = peers[pc:GetAddress()]
-            peers[pc:GetAddress()] = { name = pc:GetFullName(), lease = common.lease(pc), features = features(list), ticket = ticket, pawnLease = flowFor(pc).pawnLease,
+            local fset = features(list)
+            peers[pc:GetAddress()] = { name = pc:GetFullName(), lease = common.lease(pc), features = fset, ticket = ticket, pawnLease = flowFor(pc).pawnLease,
                 serial = previous and previous.ticket == ticket and previous.name == pc:GetFullName() and previous.serial or 0 }
         end
     end
@@ -347,7 +380,16 @@ M.on("g.net.ack", function(pc, data)
         end
         local peer = peers[pc:GetAddress()]
         if not M.peerSupports(pc, "intents") or peer.ticket ~= f.ticket then
-            M.toGuest(pc, "g.net.cap", worldEpoch .. "|" .. offered .. "|" .. f.ticket)
+            -- Enable passive direct-udp sideband receive BEFORE advertising direct-udp to the guest.
+            -- If enabling fails for any reason, strip direct-udp from the advertised capabilities so the guest
+            -- never sends PTM0 datagrams to a host that is not intercepting them.
+            local capOffered = offered
+            if PTNative_TunnelDirect and os.getenv("PT_MUTATE") ~= "nodirectudp" and os.getenv("PT_MUTATE") ~= "nodgramlane" then
+                if not PTNative_TunnelDirect(true, false) then
+                    capOffered = capOffered:gsub(",direct%-udp", "")
+                end
+            end
+            M.toGuest(pc, "g.net.cap", worldEpoch .. "|" .. capOffered .. "|" .. f.ticket)
         end
     end
     if f.acked == nil or n < f.acked then -- first ack on this connection (or the guest's count restarted): nothing of ours in flight
@@ -423,7 +465,9 @@ local function dispatch()
         local fn, pc = handlers[kind], sender(from)
         if not fn then
             log("PT|error net no handler for %s", kind)
-        elseif pc and permitted(pc, kind, data) then
+        elseif pc and permitted(pc, kind, data)
+            and (kind ~= "g.car.tpfx" or (common.netMode() == "listen" and M.peerSupports(pc, "car-teleport-fx"))
+                or (common.netMode() == "client" and M.hostSupports("car-teleport-fx"))) then
             common.crumb("net " .. kind)
             local t0 = os.clock()
             local from, mine = nil, true
