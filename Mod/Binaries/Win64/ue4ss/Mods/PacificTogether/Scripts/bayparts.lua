@@ -1,0 +1,22 @@
+return {
+"/Game/Characters/PlayerCar/Art/Meshes/SM_PlayerCar_Chassis_01.SM_PlayerCar_Chassis_01",
+"/Game/Characters/PlayerCar/Art/Meshes/SM_PlayerCar_Windshield_01.SM_PlayerCar_Windshield_01",
+"/Game/Characters/PlayerCar/Art/Meshes/SM_PlayerCar_Interior_01.SM_PlayerCar_Interior_01",
+"/Game/Characters/PlayerCar/Art/Meshes/SM_PlayerCar_Drivetrain_01.SM_PlayerCar_Drivetrain_01",
+"/Game/Gameplay/Inventory/Items/Car/Engine/Engine_Basic_01/SM_CarPart_Engine_Basic_01_Wagon.SM_CarPart_Engine_Basic_01_Wagon",
+"/Game/Gameplay/Inventory/Items/Car/Panels/Panel_Steel_Basic_01/SM_CarPart_Panel_Steel_Basic_01_H_Wagon.SM_CarPart_Panel_Steel_Basic_01_H_Wagon",
+"/Game/Gameplay/Inventory/Items/Car/Panels/Panel_Steel_Basic_01/SM_CarPart_Panel_Steel_Basic_01_FL_Wagon.SM_CarPart_Panel_Steel_Basic_01_FL_Wagon",
+"/Game/Gameplay/Inventory/Items/Car/Panels/Panel_Steel_Basic_01/SM_CarPart_Panel_Steel_Basic_01_FR_Wagon.SM_CarPart_Panel_Steel_Basic_01_FR_Wagon",
+"/Game/Gameplay/Inventory/Items/Car/Panels/Panel_Steel_Basic_01/SM_CarPart_Panel_Steel_Basic_01_RL_Wagon.SM_CarPart_Panel_Steel_Basic_01_RL_Wagon",
+"/Game/Gameplay/Inventory/Items/Car/Panels/Panel_Steel_Basic_01/SM_CarPart_Panel_Steel_Basic_01_RR_Wagon.SM_CarPart_Panel_Steel_Basic_01_RR_Wagon",
+"/Game/Gameplay/Inventory/Items/Car/Doors/Door_Steel_Basic_01/SM_CarPart_Door_Steel_Basic_01_T_Wagon.SM_CarPart_Door_Steel_Basic_01_T_Wagon",
+"/Game/Gameplay/Inventory/Items/Car/Doors/Door_Steel_Basic_01/SM_CarPart_Door_Steel_Basic_01_FL_Wagon.SM_CarPart_Door_Steel_Basic_01_FL_Wagon",
+"/Game/Gameplay/Inventory/Items/Car/Doors/Door_Steel_Basic_01/SM_CarPart_Door_Steel_Basic_01_FR_Wagon.SM_CarPart_Door_Steel_Basic_01_FR_Wagon",
+"/Game/Gameplay/Inventory/Items/Car/Doors/Door_Steel_Basic_01/SM_CarPart_Door_Steel_Basic_01_RL_Wagon.SM_CarPart_Door_Steel_Basic_01_RL_Wagon",
+"/Game/Gameplay/Inventory/Items/Car/Doors/Door_Steel_Basic_01/SM_CarPart_Door_Steel_Basic_01_RR_Wagon.SM_CarPart_Door_Steel_Basic_01_RR_Wagon",
+"/Game/Gameplay/Inventory/Items/Car/Bumper/Bumper_Basic_01/SM_Attach_Bumper_Basic_01_F_Wagon.SM_Attach_Bumper_Basic_01_F_Wagon",
+"/Game/Gameplay/Inventory/Items/Car/Bumper/Bumper_Basic_01/SM_Attach_Bumper_Basic_01_R_Wagon.SM_Attach_Bumper_Basic_01_R_Wagon",
+"/Game/Gameplay/Inventory/Items/Car/Lights/Headlights/Headlight_Basic_01/SM_CarPart_Headlight_Basic_01_L_Wagon.SM_CarPart_Headlight_Basic_01_L_Wagon",
+"/Game/Gameplay/Inventory/Items/Car/Lights/Headlights/Headlight_Basic_01/SM_CarPart_Headlight_Basic_01_R_Wagon.SM_CarPart_Headlight_Basic_01_R_Wagon",
+"/Game/Gameplay/Inventory/Items/Car/Wheels/Wheel_Basic_01/SM_CarPart_Wheel_Basic_01_Wagon.SM_CarPart_Wheel_Basic_01_Wagon"
+}
